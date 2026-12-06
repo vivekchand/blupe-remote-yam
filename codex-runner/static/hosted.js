@@ -15,6 +15,21 @@ function notifyYamTelemetry(method, payload) {
 
 // Default to Dream where available; share links can select another model.
 // They never start a run or change which providers the server permits.
+function playgroundModelReadiness(runtime, provider) {
+  if (!['dream', 'dream_flash'].includes(provider) || !runtime ||
+      runtime.schema !== 'clawmetry.model-runtime.v1') return null;
+  const ready = runtime.state === 'ready' && runtime.ready === true;
+  const messages = {
+    ready: 'Dream is ready for your task.',
+    preparing: 'Dream is warming up for this robot. You can write your task while it gets ready.',
+    waiting: 'Dream will prepare this robot when the current run finishes.',
+    retrying: 'Dream is retrying preparation. You can keep watching the cameras.',
+    unavailable: 'Dream could not get ready. Reload the page to try again, or choose another model.',
+    stopped: 'Dream is offline. Please try again later or choose another model.'
+  };
+  return {ready, message: messages[ready ? 'ready' : runtime.state === 'ready' ? 'preparing' : runtime.state] || messages.unavailable};
+}
+
 function playgroundEntryModel(search, options, session = {}) {
   if (session.station_local) return null;
   const requested = (new URLSearchParams(search).get('model') || '').trim().toLowerCase();
@@ -1049,6 +1064,7 @@ function createRunLaunchGuard() {
   window.addEventListener('blupe-robot-selected', () => liveViewers?.reset());
   let selectedRobot = window.yamApplication?.defaultRobot || new URLSearchParams(location.search).get('robot_id') || 'robot-ba8413962083809c', robotGeneration = 0, robotCatalog = null, pollingStarted = false;
   let ownRunLive = false, conversationSharingAllowed = true;
+  let modelRuntime = null;
   let grootModel = 'groot-reviewed-step10000';
   let csrf = '', ended = false, submitting = false, active = false, lastHistory = 0, contactRequested = false;
   const runLaunchGuard = createRunLaunchGuard();
@@ -1123,8 +1139,11 @@ function createRunLaunchGuard() {
   window.yamReplayEmail = createReplayEmailControl({$, send: api});
   function buttons() {
     const readOnly = $('runForm').dataset?.readOnly === 'true';
+    const readiness = playgroundModelReadiness(modelRuntime, $('provider').value);
+    $('modelReadiness').hidden = !readiness || active || submitting;
+    $('modelReadiness').textContent = readiness?.message || '';
     window.yamReactions?.setAvailable(!!csrf && !ended);
-    $('run').disabled = readOnly || !csrf || ended || active || submitting;
+    $('run').disabled = readOnly || !csrf || ended || active || submitting || readiness?.ready === false;
     $('openLocalRun').disabled = readOnly || !csrf || ended || active || submitting;
     $('runGroot').disabled = readOnly || !csrf || ended || active || submitting;
     $('runAstra').disabled = $('runClaude').disabled = readOnly || !csrf || ended || active || submitting;
@@ -1419,7 +1438,7 @@ function createRunLaunchGuard() {
         applyModelName(lastLive); document.dispatchEvent(new Event('blupe-model-changed'));
       }});
   }
-  $('provider').addEventListener('change', () => { providerChanged(); applyModelName(lastLive); window.yamAnalytics?.selected($('provider').value, $('model').value.trim()); });
+  $('provider').addEventListener('change', () => { providerChanged(); buttons(); applyModelName(lastLive); window.yamAnalytics?.selected($('provider').value, $('model').value.trim()); });
   $('codexCheck').addEventListener('click', async () => {
     $('codexCheck').disabled = true;
     try {
@@ -1445,6 +1464,7 @@ function createRunLaunchGuard() {
     if (ended || submitting) return;
     if (window.yamRuntimeSteering?.available) {await window.yamRuntimeSteering.submit();return;}
     if (active) return;
+    if (playgroundModelReadiness(modelRuntime, $('provider').value)?.ready === false) {buttons();return;}
     if ($('provider').value === 'custom_endpoint' && !$('customEndpoint').reportValidity()) return;
     if (!runVideoEmail.validate()) { $('email').reportValidity(); return; }
     window.yamRunnerIdentity.remember();
@@ -1993,6 +2013,7 @@ function createRunLaunchGuard() {
       : `${run?.runner_name || state.runner_name || 'Anonymous'} — ${timeLimit ? 'Stopped' : inconclusive ? 'Verification inconclusive' : error ? 'run error' : 'connection warning'}: ${notice}`) : '';
   }
   function render(state) {
+    modelRuntime = state.telemetry?.clawmetry_model_runtime || modelRuntime;
     liveViewers?.render(state.live_viewer_count);
     window.yamRuntimeSteering?.update(state);
     if (state.subscription_setup?.setup_prompt) {
@@ -2868,7 +2889,7 @@ function createRunLaunchGuard() {
         const robotUrl = new URL(location.href); robotUrl.searchParams.set('robot_id', selectedRobot);
         window.history.replaceState(null, '', robotUrl);
         window.dispatchEvent(new CustomEvent('blupe-robot-selected', {detail:selectedRobot}));
-        csrf = ''; active = false; ended = false; lastChatSnapshot = '';
+        csrf = ''; active = false; ended = false; lastChatSnapshot = ''; modelRuntime = null;
         $('apiKey').value = ''; $('robotSelectorStatus').textContent = 'Connecting…';
         renderRobotStatus('unknown');
         $('queue').replaceChildren();
@@ -2884,6 +2905,7 @@ function createRunLaunchGuard() {
     if (!robotCatalog) await loadRobotSelector();
     try {
       const session = await api('/api/session', {});
+      modelRuntime = session.clawmetry_model_runtime || null;
       if (csrf && csrf !== session.csrf) runLaunchGuard.reset();
       csrf = session.csrf; ended = false;
       window.yamRunDataChat?.configure({...session.data_chat, send:payload => api('/api/run-data-chat', payload)});

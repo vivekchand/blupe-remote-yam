@@ -16,6 +16,7 @@ function fixture(ready) {
   const setup = {provider:'claude', label:'Opus (Claude)', ready:false,
     state:'upgrade_required', message:'Update Claude Code', setup_prompt:'Set up or update Opus for this playground.'};
   const context = vm.createContext({$, selectedRobot:'yam-1', runVideoEmail:{validate:()=>true,enabled:()=>false}, requestAnimationFrame:fn=>queueMicrotask(fn), selectedModelName(){return 'Claude';},renderCurrentConversation(){},openConversationPanel(){}, window:{yamRunnerIdentity:{remember(){}}}, navigator:{clipboard:{async writeText() {}}},
+    modelRuntime:null,
     message() {}, buttons() {}, updateSavedKey() {}, guideRunAttention() {}, showInlineRunStage() {},
     async api(path) {
       requests.push(path);
@@ -23,6 +24,7 @@ function fixture(ready) {
       if (!ready) throw Object.assign(new Error('Setup required'), {subscriptionSetup:setup});
       return {saved_key_providers:[]};
     }});
+  vm.runInContext(source.slice(source.indexOf('function playgroundModelReadiness('), source.indexOf('function playgroundEntryModel(')), context);
   const guardStart=source.indexOf('function createRunLaunchGuard(');
   vm.runInContext(source.slice(guardStart,source.indexOf("(() => {\n  'use strict';",guardStart))+'\nconst runLaunchGuard=createRunLaunchGuard();',context);
   vm.runInContext('let setupProvider=null, submitting=false, active=false, ended=false, contactRequested=false;' + setupSource +

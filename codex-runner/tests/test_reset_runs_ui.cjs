@@ -11,11 +11,12 @@ function fixture(send = async () => ({ok:true})) {
     return nodes.get(id);
   };
   const state = {$, csrf:'session-token', ended:false, active:false, submitting:false,
-    ownRunLive:false, conversationSharingAllowed:true,
+    ownRunLive:false, conversationSharingAllowed:true, modelRuntime:null,
     window:{}, runVideoEmail:{busy(){}}, updateRunLabel(){},
     runLaunchGuard:{resets:0,reset(){this.resets++;}},
     message:text=>messages.push(text), api:async (path,data)=>{calls.push({path,data});return send(path,data);}};
   vm.createContext(state);
+  vm.runInContext(source.slice(source.indexOf('function playgroundModelReadiness('), source.indexOf('function playgroundEntryModel(')), state);
   vm.runInContext(source.slice(source.indexOf('  function buttons() {'), source.indexOf('  let savedKeyProviders')), state);
   vm.runInContext(source.slice(source.indexOf("  $('resetRuns').addEventListener"), source.indexOf('  for (const [id, path, text] of [')), state);
   state.buttons();
