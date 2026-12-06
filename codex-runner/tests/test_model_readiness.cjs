@@ -42,4 +42,16 @@ assert.match($('modelReadiness').textContent, /ready/);
 ui.active = true;ui.buttons();
 assert.equal($('run').disabled, true);
 assert.equal($('modelReadiness').hidden, true);
+const theme = fs.readFileSync(path.join(__dirname, '../static/meeting.css'), 'utf8');
+const statusRule = theme.match(/[^{}]*#modelReadiness[^{}]*\{([^}]+)\}/)?.[1];
+const statusColor = statusRule?.match(/color:(#[0-9a-f]{6})/i)?.[1] || theme.match(/--muted:(#[0-9a-f]{6})/i)[1];
+const background = theme.match(/--meeting-bg:(#[0-9a-f]{6})/i)[1];
+const luminance = hex => {
+  const rgb = hex.slice(1).match(/../g).map(value => parseInt(value,16)/255)
+    .map(value => value <= .04045 ? value/12.92 : ((value+.055)/1.055)**2.4);
+  return rgb[0]*.2126 + rgb[1]*.7152 + rgb[2]*.0722;
+};
+const light = Math.max(luminance(statusColor),luminance(background));
+const dark = Math.min(luminance(statusColor),luminance(background));
+assert.ok((light+.05)/(dark+.05)>=4.5, 'Readiness text must remain readable on the meeting background');
 console.log('Model readiness checks passed');
