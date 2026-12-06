@@ -166,7 +166,7 @@
 .meetingConsole .meetingPromptDock #composerSend { color:#fff; background:#0b57d0; }
 .meetingConsole .meetingPromptDock #composerSend[data-running="true"] { background:#b3261e; }
 .meetingConsole .meetingPromptDock #composerSend:disabled { color:#6f7479; background:#dde2e9; }
-.meetingConsole .meetingPromptDock #message { margin:6px 0 0; color:#bdc1c6; font-size:12px; line-height:18px; }
+.meetingConsole .meetingPromptDock #message,.meetingConsole .meetingPromptDock #modelReadiness { margin:6px 0 0; color:#bdc1c6; font-size:12px; line-height:18px; }
 .meetingConsole .meetingPromptDock #message:empty { display:none; }
 .meetingConsole .meetingPromptDock #message[data-tone="error"] { color:#f6aea9; }
 @media(max-width:600px) {
