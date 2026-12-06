@@ -55,7 +55,8 @@ test('submitted Gemini mode is scoped to Gemini and is disabled during active ru
   }
   const buttons=source.split('  function buttons() {')[1].split('  let savedKeyProviders')[0];
   const nodes={};const $=id=>nodes[id]||={};
-  const update=vm.runInNewContext('(function(){'+buttons+')', {$,window:{},runVideoEmail:{busy(){}},csrf:'test',ended:false,active:true,submitting:false,
+  const readiness=source.slice(source.indexOf('function playgroundModelReadiness('), source.indexOf('function playgroundEntryModel('));
+  const update=vm.runInNewContext(readiness+'\n(function(){'+buttons+')', {$,window:{},runVideoEmail:{busy(){}},csrf:'test',ended:false,active:true,submitting:false,modelRuntime:null,
     ownRunLive:false,conversationSharingAllowed:true,updateRunLabel(){}});
   update(); assert.equal($('geminiCallingMode').disabled,true);
 });
