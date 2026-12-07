@@ -232,11 +232,13 @@ remains cancellable. Session cleanup releases the Dream session on worker exit. 
 session and discarded that response. The bridge requests one new prediction
 from a new camera/state tick; it does not replay a packet, restart Home or alter
 the robot lease/step IDs. A second replacement during that decision fails. The
-adapter also permits at most three replacement recoveries across the entire run;
-successful packets and prompt changes do not reset that budget. Another session
-loss stops planning and reports `session_recovery_limit`, instead of repeatedly
-recovering until the robot's time limit. Recovery progress records the total and
-limit, and `public_config()` exposes the limit. This bounds a degraded provider;
+adapter permits at most three replacement recoveries without confirmed motion
+completion. Confirmed packet completion replenishes that budget, so normal
+session expirations do not stop a productive run. Predictions, prompt changes,
+packet acceptance and failed motion do not replenish it. Exhaustion stops
+planning and reports `session_recovery_limit`. Recovery progress records both
+the lifetime total and the count without completion; `public_config()` exposes
+the limit and its scope. This bounds a degraded provider;
 it does not establish task completion or physical stopping. Stop
 can cancel the recovery, and authentication errors do not retry. Logs retain
 allowlisted code/reason/type fields without server text or session identifiers.

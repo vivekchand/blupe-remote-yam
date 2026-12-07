@@ -238,9 +238,10 @@ class DreamAdapter:
         self._capture_sequence = 0
         self._history_generation = 0
         self._worker_recoveries = 0
-        # Bound model-session churn over the whole run, including successful
-        # packets and prompt updates. A per-decision limit alone restarts forever.
+        # Bound churn without physical progress, not ordinary session renewal
+        # throughout a productive run. Keep the lifetime count for diagnostics.
         self._session_recoveries = 0
+        self._session_recoveries_without_completion = 0
         self._session_recovery_limit = 3
         self._workspace_reset_pending = False
         self._workspace_feedback = None
@@ -392,6 +393,7 @@ class DreamAdapter:
                     max_joint_step_deg=self.max_joint_step_deg,
                     effective_joint_step_deg=self.effective_joint_step_deg,
                     session_recovery_limit=self._session_recovery_limit,
+                    session_recovery_scope='without_completed_motion',
                     gateway_profile_step_deg=self.gateway_max_step_deg,
                     **({'preparation_before_queue': True} if self._prepare_before_queue else {}),
                     **({'kinematic_calibration': json.loads(json.dumps(self._kinematics['binding'])),
@@ -1053,11 +1055,12 @@ class DreamAdapter:
                            'http_connection_policy', 'timing')}
             if (reply.get('error_type') == 'DreamSessionExpired' and reply.get('code') == 'DA-0001'
                     and session_recoveries == 0):
-                if self._session_recoveries >= self._session_recovery_limit:
+                if self._session_recoveries_without_completion >= self._session_recovery_limit:
                     self._interaction('model_failure',
                         'Dream model session recovery limit reached; motion planning stopped',
                         reason='session_recovery_limit',
                         session_recoveries_total=self._session_recoveries,
+                        session_recoveries_without_completion=self._session_recoveries_without_completion,
                         session_recovery_limit=self._session_recovery_limit,
                         first_step_id=first_step_id)
                     raise RuntimeError('Dream model session recovery limit reached')
@@ -1065,6 +1068,7 @@ class DreamAdapter:
                 # Request once from NEW input; keep robot lease, Home and step IDs.
                 session_recoveries += 1
                 self._session_recoveries += 1
+                self._session_recoveries_without_completion += 1
                 if self.interaction_sink:
                     replacement_reason = {
                         'expired': 'session expired',
@@ -1075,6 +1079,7 @@ class DreamAdapter:
                         'Dream model session was replaced (' + replacement_reason + '); requesting a fresh prediction',
                         progress_type='status', recovery_attempt=session_recoveries,
                         session_recoveries_total=self._session_recoveries,
+                        session_recoveries_without_completion=self._session_recoveries_without_completion,
                         session_recovery_limit=self._session_recovery_limit, **diagnostics)
                 began = time.monotonic()
                 continue
@@ -1104,6 +1109,9 @@ class DreamAdapter:
         # The runner calls this only after gateway completion. Measured lag can
         # resemble an earlier noisy row; the SDK needs the actual final target.
         self._commanded, self._pending_commanded = self._pending_commanded, None
+        # Only the controller's confirmed completion replenishes this budget.
+        # Prediction, acceptance, steering and failed motion cannot do so.
+        self._session_recoveries_without_completion = 0
         self._pending_plan = None
         self._plan_context = None
 
