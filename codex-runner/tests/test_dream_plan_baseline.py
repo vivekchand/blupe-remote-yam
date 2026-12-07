@@ -48,7 +48,7 @@ def test_capture_keeps_raw_hardware_fields_between_packet_contexts(tmp_path):
 def test_session_churn_exhaustion_dispatches_no_packet(tmp_path):
     from test_dream_policy import expired_reply
     api, controller, provider, _, dispatch = dream_case(tmp_path)
-    provider._session_recoveries = provider._session_recovery_limit
+    provider._session_recoveries_without_completion = provider._session_recovery_limit
     calls = []
     provider._worker.call = lambda command, **payload: calls.append(command) or expired_reply()
     with pytest.raises(RuntimeError, match='Dream model session recovery limit reached'):

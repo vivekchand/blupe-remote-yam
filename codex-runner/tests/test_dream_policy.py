@@ -557,7 +557,7 @@ def test_stop_cancels_session_recovery_before_another_prediction(tmp_path):
         provider.close_transport()
 
 
-def test_session_replacement_budget_survives_successful_packets_and_prompt_changes(tmp_path):
+def test_session_expirations_after_completed_motion_do_not_exhaust_the_run(tmp_path):
     provider = adapter(tmp_path)
     provider.worker_factory = SessionWorker
     events = []
@@ -565,13 +565,41 @@ def test_session_replacement_budget_survives_successful_packets_and_prompt_chang
     try:
         provider.wait_ready(lambda: False)
         step = 0
-        # A successful packet used to reset the counter, so a provider losing
-        # its model session repeatedly could consume the entire robot lease.
+        for index in range(6):
+            provider._worker.responses = [expired_reply()]
+            points = provider.build_trajectory('move' if index < 3 else 'updated task', observation(), step)
+            assert points[0]['step_id'] == step
+            step = points[-1]['step_id'] + 1
+            provider.trajectory_completed(observation(), len(points))
+        recoveries = [d for k, d in events if k == 'model_progress' and 'session_recoveries_total' in d]
+        assert [d['session_recoveries_total'] for d in recoveries] == list(range(1, 7))
+        assert all(d['session_recoveries_without_completion'] == 1 for d in recoveries)
+        assert provider.public_config()['session_recovery_scope'] == 'without_completed_motion'
+        # The task change resets the SDK once; session renewals never do.
+        assert sum(command == 'reset' for command, _ in provider._worker.calls) == 1
+    finally:
+        provider.close_transport()
+
+
+@pytest.mark.parametrize('motion_result', ['unused', 'failed', 'adjusted'])
+def test_session_replacement_budget_survives_unused_predictions_and_prompt_changes(tmp_path, motion_result):
+    provider = adapter(tmp_path)
+    provider.worker_factory = SessionWorker
+    events = []
+    provider.interaction_sink = lambda kind, message, **details: events.append((kind, details))
+    try:
+        provider.wait_ready(lambda: False)
+        step = 0
+        # A prediction is not physical progress. Unused packets and prompt
+        # changes must not replenish the recovery budget.
         for index in range(3):
             provider._worker.responses = [expired_reply()]
             points = provider.build_trajectory('move' if index < 2 else 'updated task', observation(), step)
             step = points[-1]['step_id'] + 1
-            provider.trajectory_completed(observation(), len(points))
+            if motion_result == 'failed':
+                provider.trajectory_failed('joint_settle_timeout', 'Fixture held', len(points))
+            elif motion_result == 'adjusted':
+                provider.trajectory_adjusted(points[-1])
         calls_before = len([c for c, _ in provider._worker.calls if c == 'predict'])
         provider._worker.responses = [expired_reply()]
         with pytest.raises(RuntimeError, match='Dream model session recovery limit reached'):
