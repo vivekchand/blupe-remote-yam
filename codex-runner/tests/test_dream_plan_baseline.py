@@ -362,6 +362,40 @@ def test_pose_drift_after_guard_replans_and_requires_a_new_guard_decision(tmp_pa
     assert recovery[0]['dispatched'] is False and recovery[0]['executed_waypoints'] == 0
 
 
+def test_recorded_production_pose_recovers_before_any_transport_send(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+    fixture = json.loads((Path(__file__).parent / 'fixtures/post-guard-pose-drift.json').read_text())
+    decisions = []
+    def guard(*args):
+        decisions.append(copy.deepcopy(args))
+        if len(decisions) == 1:
+            clock[0] += fixture['after']['observed_at'] - fixture['before']['observed_at']
+            api.fresh.update(fixture['after'], observed_at=clock[0])
+        return {'decision': 'allow'}
+    api, controller, provider, _, dispatch = dream_case(tmp_path, guard)
+    clock = [api.stamp]
+    monkeypatch.setattr(time, 'time', lambda: clock[0])
+    api.fresh.update(fixture['before'], observed_at=clock[0])
+    call = provider._worker.call
+    def recorded_prediction(command, **kwargs):
+        answer = call(command, **kwargs)
+        if command == 'predict':
+            answer['result']['action'] = copy.deepcopy(fixture['predicted_action'])
+        return answer
+    provider._worker.call = recorded_prediction
+    dispatch()
+    assert len(decisions) == 2 and len(api.submitted) == 1
+    assert [c for c, _ in provider._worker.calls] == ['predict', 'reset', 'predict']
+    assert api.submitted[0] == decisions[1][0]
+    assert decisions[0][1]['right_joints_deg'] == fixture['before']['right_joints_deg']
+    assert decisions[1][1]['right_joints_deg'] == fixture['after']['right_joints_deg']
+    drift = [e['details'] for e in controller._interactions.snapshot()['events']
+             if e['details'].get('reason_code') == 'post_decision_pose_drift']
+    assert len(drift) == 1 and drift[0]['dispatched'] is False
+    assert drift[0]['max_joint_delta_deg'] == pytest.approx(fixture['max_joint_delta_deg'])
+
+
 @pytest.mark.parametrize('phases', [('post_decision',)*3, ('planning', 'post_decision', 'planning')])
 def test_pose_recovery_limit_is_shared_before_and_after_guard(tmp_path, phases):
     decisions = []

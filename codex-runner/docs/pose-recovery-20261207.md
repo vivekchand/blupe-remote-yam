@@ -25,6 +25,11 @@ replayed. Recovery does not certify universal manipulation success.
 
 ## Verification
 
+The [sanitized production fixture](../tests/fixtures/post-guard-pose-drift.json)
+retains both measured poses and the final Dream prediction. Its regression uses
+the actual adapter, limiter, controller and serializer with an inert transport;
+only the source clock is rebased to the test clock.
+
 - [x] Reproduce the exact production delta after Guard with the actual Dream
   adapter, controller and canonical packet validator, using inert SDK/cameras
   and a transport spy. The new regression fails on the previous controller.
@@ -36,7 +41,10 @@ replayed. Recovery does not certify universal manipulation success.
   Unsafe/malformed/foreign feedback and ambiguous transport remain terminal.
 - [x] Existing hosted API-key tests cover normal queue admission, visitor
   isolation, key replacement/reuse/forgetting and redaction.
-- [ ] Full local suites and required CI green.
+- [x] Full local suites: 2,275 Python tests plus 373 subtests passed, 100 optional
+  tests skipped; 471 Node tests passed. The added production-packet regression
+  also passes separately.
+- [ ] Required CI green.
 - [ ] Deploy the merged source, verify source hashes, retained evidence and
   ready model runtime on `https://playground.clawmetry.com`.
 - [ ] Normal-UI physical verification; retain task, actual outcome and replay.
