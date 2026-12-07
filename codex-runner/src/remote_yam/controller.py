@@ -1653,11 +1653,13 @@ class RunnerController(HomeSceneStartup):
                                 trajectory_id=trajectory_id, dispatched=False, executed_waypoints=0)
                             raise RuntimeError('Installed packet baseline receipt has no fresh hardware feedback; packet refused') from None
                     return pose_changed, max_joint_delta, max_gripper_delta
-                pose_changed, max_joint_delta, max_gripper_delta = pose_difference(fresh)
-                previous_stamp, fresh_stamp = observation.get('observed_at'), fresh.get('observed_at')
-                if pose_changed:
-                    self._interactions.add('feedback_check', 'Measured pose changed during planning; no motion sent',
-                        state='reject', reason_code='planning_pose_drift', step_id=first_step_id,
+                def recover_pose(fresh, max_joint_delta, max_gripper_delta, *, phase):
+                    # Both checks are strictly before submission. A previous
+                    # allow applies only to the discarded packet: fresh planning
+                    # must pass Guard again, under the same bounded retry budget.
+                    previous_stamp, fresh_stamp = observation.get('observed_at'), fresh.get('observed_at')
+                    self._interactions.add('feedback_check', 'Measured pose changed before dispatch; no motion sent',
+                        state='reject', reason_code=phase + '_pose_drift', phase=phase, step_id=first_step_id,
                         trajectory_id=trajectory_id, dispatched=False, executed_waypoints=0,
                         max_joint_delta_deg=max_joint_delta, max_gripper_delta=max_gripper_delta,
                         planning_observed_at=previous_stamp, observed_at=fresh_stamp)
@@ -1669,10 +1671,10 @@ class RunnerController(HomeSceneStartup):
                     replan = getattr(provider, 'build_trajectory', None)
                     if (not callable(discard) or not callable(replan)
                             or (first_step_id == 0 and self._home_registered)):
-                        raise RuntimeError('Joint pose changed before installed trajectory decision; packet refused')
+                        raise RuntimeError('Robot pose changed before dispatch; packet refused')
                     if _pose_replans >= MAX_POSE_REPLANS:
                         self._interactions.add('plan_recovery', 'Fresh-plan recovery limit reached; no new motion sent',
-                            state='exhausted', reason_code='pre_dispatch_pose_changed',
+                            state='exhausted', reason_code='pre_dispatch_pose_changed', phase=phase,
                             retry_count=_pose_replans, retry_limit=MAX_POSE_REPLANS,
                             step_id=first_step_id, trajectory_id=trajectory_id,
                             dispatched=False, executed_waypoints=0)
@@ -1698,7 +1700,7 @@ class RunnerController(HomeSceneStartup):
                         return
                     self.update_monitor_observation(fresh)
                     self._interactions.add('plan_recovery', 'Robot pose changed; capturing a fresh view and replanning',
-                        state='replanning', reason_code='pre_dispatch_pose_changed',
+                        state='replanning', reason_code='pre_dispatch_pose_changed', phase=phase,
                         retry_count=_pose_replans+1, retry_limit=MAX_POSE_REPLANS,
                         step_id=first_step_id, trajectory_id=trajectory_id,
                         dispatched=False, executed_waypoints=0)
@@ -1708,6 +1710,10 @@ class RunnerController(HomeSceneStartup):
                         recovery_observation, session_id, episode_id, lease_id, first_step_id,
                         _pose_replans=_pose_replans+1,
                         _recovery_source=(source_attempt_id,source_robot_id,source_session_api,source_api_origin))
+                pose_changed, max_joint_delta, max_gripper_delta = pose_difference(fresh)
+                fresh_stamp = fresh.get('observed_at')
+                if pose_changed:
+                    return recover_pose(fresh, max_joint_delta, max_gripper_delta, phase='planning')
                 if not still_running():
                     return
                 self.update_monitor_observation(fresh)
@@ -1762,9 +1768,7 @@ class RunnerController(HomeSceneStartup):
                         'Feedback clock changed after installed trajectory decision; packet refused')
                 changed, joint_delta, gripper_delta = pose_difference(final_feedback)
                 if changed:
-                    pose_refusal('post_decision_pose_drift',
-                        'Robot pose changed after installed trajectory decision; packet refused',
-                        max_joint_delta_deg=joint_delta, max_gripper_delta=gripper_delta)
+                    return recover_pose(final_feedback, joint_delta, gripper_delta, phase='post_decision')
                 self.update_monitor_observation(final_feedback)
                 if not still_running():
                     return
