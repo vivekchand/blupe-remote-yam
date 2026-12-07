@@ -11,12 +11,14 @@ test('online choice changes key issuer and model; no-AI removes key requirement'
  assert.equal($('apiKeyCreditProvider').textContent,'Anthropic');
  assert.equal($('model').value,'claude-opus-5-5');assert.equal($('providerFields').hidden,false);
  assert.equal($('apiKey').required,true);assert.match($('apiKeyCreate').href,/platform.claude.com/);
+ assert.equal($('openaiAccessHelp').hidden,true);
  $('provider').value='local_raise_lower';change();
  assert.equal($('providerFields').hidden,true);assert.equal($('apiKey').required,false);assert.equal($('prompt').readOnly,true);
  $('provider').value='openai';change();
  assert.equal($('model').value,'gpt-6-astra');assert.equal($('prompt').readOnly,false);
  assert.equal($('apiKeyCreditProvider').textContent,'OpenAI');
  assert.equal($('apiKeyLabel').textContent,'OpenAI API key');assert.match($('apiKeyCreate').href,/platform.openai.com/);
+ assert.equal($('openaiAccessHelp').hidden,false);
  for (const provider of ['codex','claude']) {
   $('provider').value=provider;change();
   assert.equal($('providerFields').hidden,true);

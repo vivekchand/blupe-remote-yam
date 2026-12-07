@@ -326,6 +326,81 @@ def test_dream_drift_discards_exact_unused_packet_resets_and_repredicts(tmp_path
     assert all(e['first_step_id']==42 for e in [provider._plan_context])
 
 
+@pytest.mark.parametrize('field,delta', [('left_joints_deg', .26228326625351883), ('right_joints_deg', .251), ('left_gripper', -.02)])
+def test_pose_drift_after_guard_replans_and_requires_a_new_guard_decision(tmp_path, field, delta):
+    # Production failure: 0.26228326625351883 degrees after Guard, before send.
+    decisions, planned = [], []
+    def guard(*args):
+        decisions.append(copy.deepcopy(args))
+        if len(decisions) == 1:
+            if field.endswith('_joints_deg'):
+                api.fresh[field][0] += delta
+            else:
+                api.fresh[field] += delta
+            api.fresh['observed_at'] += .001
+        return {'decision': 'allow'}
+    api, controller, provider, _, dispatch = dream_case(tmp_path, guard)
+    consume = provider.consume_trajectory_baseline
+    def remember(points, **kwargs):
+        planned.append(copy.deepcopy(points))
+        return consume(points, **kwargs)
+    provider.consume_trajectory_baseline = remember
+    dispatch()
+    assert [c for c, _ in provider._worker.calls] == ['predict', 'reset', 'predict']
+    assert len(decisions) == len(planned) == 2
+    assert api.submitted == [planned[1]]
+    assert decisions[0][0] == planned[0] and decisions[1][0] == planned[1]
+    assert decisions[0][1]['left_joints_deg'][0] == .4
+    before, after = decisions[0][1][field], decisions[1][1][field]
+    if isinstance(before, list):
+        assert after[0] == pytest.approx(before[0] + delta)
+    else:
+        assert after == pytest.approx(before + delta)
+    assert controller._trajectory['first_step_id'] == 42
+    recovery = [e['details'] for e in controller._interactions.snapshot()['events'] if e['kind'] == 'plan_recovery']
+    assert len(recovery) == 1 and recovery[0]['phase'] == 'post_decision'
+    assert recovery[0]['dispatched'] is False and recovery[0]['executed_waypoints'] == 0
+
+
+@pytest.mark.parametrize('phases', [('post_decision',)*3, ('planning', 'post_decision', 'planning')])
+def test_pose_recovery_limit_is_shared_before_and_after_guard(tmp_path, phases):
+    decisions = []
+    def drift():
+        api.fresh['left_joints_deg'][0] += .4
+        api.fresh['observed_at'] += .001
+    def guard(*args):
+        decisions.append(args)
+        if phases[len(provider._worker.calls)//2] == 'post_decision':
+            drift()
+        return {'decision': 'allow'}
+    api, controller, provider, _, dispatch = dream_case(tmp_path, guard)
+    consume = provider.consume_trajectory_baseline
+    def maybe_drift(*args, **kwargs):
+        receipt = consume(*args, **kwargs)
+        if phases[len(provider._worker.calls)//2] == 'planning':
+            drift()
+        return receipt
+    provider.consume_trajectory_baseline = maybe_drift
+    with pytest.raises(RuntimeError, match='recovery limit'):
+        dispatch()
+    assert not api.submitted and controller._trajectory is None
+    assert [c for c, _ in provider._worker.calls] == ['predict', 'reset', 'predict', 'reset', 'predict']
+
+
+def test_guard_rejects_replanned_packet_without_reusing_previous_allow(tmp_path):
+    decisions = []
+    def guard(*args):
+        decisions.append(args)
+        api.fresh['left_joints_deg'][0] += .4
+        api.fresh['observed_at'] += .001
+        return {'decision': 'allow' if len(decisions) == 1 else 'reject'}
+    api, controller, provider, _, dispatch = dream_case(tmp_path, guard)
+    with pytest.raises(RuntimeError, match='refused this packet'):
+        dispatch()
+    assert not api.submitted and controller._trajectory is None and len(decisions) == 2
+    assert [c for c, _ in provider._worker.calls] == ['predict', 'reset', 'predict']
+
+
 def test_persistent_dream_drift_exhausts_existing_cap_without_dispatch(tmp_path):
     api, controller, provider, _, dispatch = dream_case(tmp_path)
     def drift(api, kind, index):
@@ -397,7 +472,8 @@ def test_dream_guard_refusal_is_terminal_and_never_replans(tmp_path,callback_ans
 
 
 @pytest.mark.parametrize('change',['stop','attempt','session','episode','lease','robot','provider','api','origin','deadline'])
-def test_source_replacement_or_stop_during_sdk_reset_prevents_new_prediction(tmp_path,change):
+@pytest.mark.parametrize('phase', ['planning', 'post_decision'])
+def test_source_replacement_or_stop_during_sdk_reset_prevents_new_prediction(tmp_path,change,phase):
     api,controller,provider,_,dispatch=dream_case(tmp_path)
     original=provider._worker.call
     def call(command,**kwargs):
@@ -414,7 +490,13 @@ def test_source_replacement_or_stop_during_sdk_reset_prevents_new_prediction(tmp
     def drift(api,kind,index):
         if kind=='robot':
             api.fresh['left_joints_deg'][0]+=.4;api.fresh['observed_at']+=.001
-    api.hook=drift
+    if phase == 'planning':
+        api.hook=drift
+    else:
+        def guard(*args):
+            drift(api, 'robot', 0)
+            return {'decision':'allow'}
+        controller.trajectory_decision = guard
     with pytest.raises(RuntimeError,match='reset'):dispatch()
     assert not api.submitted and [c for c,_ in provider._worker.calls]==['predict','reset']
 
@@ -605,16 +687,15 @@ def test_fresh_unchanged_station_can_revalidate_historical_limiter_pose(tmp_path
 @pytest.mark.parametrize('field,bad', [
     ('jetson_id', 'other-robot'), ('source', 'simulation'), ('settled', False),
     ('mode', 'EXECUTING'), ('mode', 'HOMING'), ('mode', 'DISABLED'), ('mode', 'FAULT'),
-    ('left_joints_deg', [.651] + [0.] * 5), ('right_joints_deg', [.251] + [0.] * 5),
     ('left_joints_deg', [0.] * 5), ('left_joints_deg', [True] * 6),
     ('right_joints_deg', [float('nan')] * 6),
-    ('left_gripper', .98), ('right_gripper', None), ('left_gripper', True),
+    ('right_gripper', None), ('left_gripper', True),
     ('observed_at', 0.), ('observed_at', True),
     ('safety', dict(ok=False, estop_engaged=False)),
     ('safety', dict(ok=True, estop_engaged=True)),
     ('safety', dict(ok=True, estop_engaged=False, contact_count=1)),
 ])
-def test_changed_or_unsafe_feedback_after_guard_never_dispatches(tmp_path, field, bad):
+def test_unsafe_feedback_after_guard_never_replans_or_dispatches(tmp_path, field, bad):
     holder = {}
     def guard(*args):
         holder['api'].fresh[field] = bad

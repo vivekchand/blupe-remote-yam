@@ -210,6 +210,7 @@
           <label id="apiKeyLabel" for="apiKey">OpenAI API key</label>
           <input id="apiKey" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096" placeholder="Paste a dedicated API key here" aria-describedby="apiKeyLinks">
           <p class="help" id="apiKeyLinks">Generate new key <a id="apiKeyCreate" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">here</a><br>Make sure you have <span id="apiKeyCreditProvider">OpenAI</span> credits <a id="apiKeyBilling" href="https://platform.openai.com/account/billing/overview" target="_blank" rel="noopener noreferrer">here</a></p>
+          <p class="help" id="openaiAccessHelp">Use your OpenAI API key for this hosted run. To use your ChatGPT subscription, <button type="button" id="keySubscriptionInstructions" aria-haspopup="dialog" aria-controls="codexInstructions">run the playground locally</button>.</p>
         </div>
         <div id="customEndpointSetup" hidden>
           <label for="customEndpoint">End-point URL</label>

@@ -1180,6 +1180,7 @@ function createRunLaunchGuard() {
   };
   // Tolerate a page loaded just before the new button was deployed.
   if ($('openSubscriptionInstructions')) $('openSubscriptionInstructions').onclick = $('openCodexInstructions').onclick;
+  if ($('keySubscriptionInstructions')) $('keySubscriptionInstructions').onclick = $('openCodexInstructions').onclick;
   function runWithProvider(value, label) {
     if (active || submitting || ended) return;
     $('provider').value = value;
@@ -1334,6 +1335,7 @@ function createRunLaunchGuard() {
     updateRunLabel();
   }
   function providerChanged(preview = true) {
+    $('openaiAccessHelp').hidden = $('provider').value !== 'openai';
     const customEndpoint = $('provider').value === 'custom_endpoint';
     $('customEndpointSetup').hidden = !customEndpoint;
     $('customEndpoint').required = customEndpoint;
