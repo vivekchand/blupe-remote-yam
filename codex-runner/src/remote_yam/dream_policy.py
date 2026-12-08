@@ -243,6 +243,10 @@ class DreamAdapter:
         self._session_recoveries = 0
         self._session_recoveries_without_completion = 0
         self._session_recovery_limit = 3
+        # A silent prediction returned no action, so nothing can be replayed.
+        # Bounded per decision; a provider that stays silent still stops the run.
+        self._timeout_recoveries = 0
+        self._timeout_recovery_limit = 2
         self._workspace_reset_pending = False
         self._workspace_feedback = None
         self._plan_context = None
@@ -917,6 +921,7 @@ class DreamAdapter:
         began = time.monotonic()
         deadline = began + 600
         session_recoveries = 0
+        timeout_recoveries = 0
         while True:
             # Require a new camera tick for this decision; never reuse an old snapshot.
             with journal_span(self.interaction_sink, 'observation_wait', first_step_id=first_step_id):
@@ -1081,6 +1086,22 @@ class DreamAdapter:
                         session_recoveries_total=self._session_recoveries,
                         session_recoveries_without_completion=self._session_recoveries_without_completion,
                         session_recovery_limit=self._session_recovery_limit, **diagnostics)
+                began = time.monotonic()
+                continue
+            if (reply.get('error_type') == 'DreamTimeout' and reply.get('phase') == 'predict'
+                    and timeout_recoveries < self._timeout_recovery_limit and time.monotonic() < deadline):
+                # SDK 1.0.0 drops the connection before DreamTimeout propagates
+                # and returns no action (docs/refs/dreamlabs/client.md), so no
+                # motion exists to replay. Ask again from a NEW camera/state
+                # tick; keep the robot lease, Home and step IDs. The arms hold.
+                timeout_recoveries += 1
+                self._timeout_recoveries += 1
+                if self.interaction_sink:
+                    self.interaction_sink('model_progress',
+                        'Dream model did not answer in time; requesting a fresh prediction',
+                        progress_type='status', recovery_attempt=timeout_recoveries,
+                        timeout_recoveries_total=self._timeout_recoveries,
+                        timeout_recovery_limit=self._timeout_recovery_limit, **diagnostics)
                 began = time.monotonic()
                 continue
             if reply.get('reason') != 'pool_warming' or time.monotonic() >= deadline:
