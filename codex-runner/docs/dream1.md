@@ -242,6 +242,11 @@ the limit and its scope. This bounds a degraded provider;
 it does not establish task completion or physical stopping. Stop
 can cancel the recovery, and authentication errors do not retry. Logs retain
 allowlisted code/reason/type fields without server text or session identifiers.
+A prediction that ends in `DreamTimeout` returned no action, so nothing exists
+to submit or replay. The bridge asks again from a new camera/state tick, at most
+twice per decision, while the arms hold; it keeps the robot lease and step IDs.
+A third silent reply fails the run as before, and Stop cancels the retry. This
+is not a longer deadline: each attempt keeps the SDK's fifteen-second setting.
 The documented replacement reasons `expired`, `unknown` and `serve_died` also
 produce bounded progress labels (session expired, session not recognized and
 model worker lost). Unknown reason strings are never included in those labels.

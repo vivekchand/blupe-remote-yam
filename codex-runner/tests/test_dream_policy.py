@@ -541,6 +541,78 @@ def test_prediction_recovery_is_bounded_and_auth_errors_do_not_retry(tmp_path,re
         provider.close_transport()
 
 
+def timeout_reply():
+    return dict(ok=False,error_type='DreamTimeout',phase='predict',retryable=False,timing={'rtt_ms':15000})
+
+
+def test_silent_prediction_after_motion_requeries_new_input_without_replaying(tmp_path):
+    provider=adapter(tmp_path)
+    provider.worker_factory=SessionWorker
+    events=[]
+    provider.interaction_sink=lambda kind,message,**details:events.append((kind,message))
+    try:
+        points=provider.build_trajectory('move',observation(),0)
+        provider.trajectory_completed(observation(),len(points))
+        completed=provider._commanded
+        provider._worker.responses=[timeout_reply()]
+        following=provider.build_trajectory('move',observation(),len(points))
+        calls=[payload for command,payload in provider._worker.calls if command=='predict']
+        assert len(calls)==3
+        assert calls[2]['ticks'][-1]['timestamp']>calls[1]['ticks'][-1]['timestamp']
+        assert calls[2]['commanded']==completed
+        assert following[0]['step_id']==len(points)
+        assert not any(command=='reset' for command,_ in provider._worker.calls)
+        assert [kind for kind,message in events if 'did not answer in time' in message]==['model_progress']
+        assert not any(kind=='model_failure' for kind,_ in events)
+    finally:
+        provider.close_transport()
+
+
+def test_persistently_silent_prediction_stops_after_bounded_retries(tmp_path):
+    provider=adapter(tmp_path)
+    provider.worker_factory=SessionWorker
+    events=[]
+    provider.interaction_sink=lambda kind,message,**details:events.append(kind)
+    try:
+        provider.wait_ready(lambda:False)
+        provider._worker.responses=[timeout_reply() for _ in range(5)]
+        with pytest.raises(RuntimeError,match=r'Dream request failed \(DreamTimeout\)'):
+            provider.build_trajectory('move',observation(),0)
+        assert len([c for c,_ in provider._worker.calls if c=='predict'])==3
+        assert events.count('model_failure')==1
+    finally:
+        provider.close_transport()
+
+
+def test_timeout_outside_prediction_is_not_retried(tmp_path):
+    provider=adapter(tmp_path)
+    provider.worker_factory=SessionWorker
+    try:
+        provider.wait_ready(lambda:False)
+        provider._worker.responses=[dict(timeout_reply(),phase='observation')]
+        with pytest.raises(RuntimeError,match='DreamTimeout'):
+            provider.build_trajectory('move',observation(),0)
+        assert len([c for c,_ in provider._worker.calls if c=='predict'])==1
+    finally:
+        provider.close_transport()
+
+
+def test_stop_cancels_timeout_recovery_before_another_prediction(tmp_path):
+    provider=adapter(tmp_path)
+    provider.worker_factory=SessionWorker
+    cancelled=threading.Event()
+    provider.cancelled=cancelled.is_set
+    try:
+        provider.wait_ready(lambda:False)
+        provider.interaction_sink=lambda kind,*args,**kwargs:cancelled.set() if kind=='model_progress' else None
+        provider._worker.responses=[timeout_reply()]
+        with pytest.raises(RuntimeError,match='cancelled'):
+            provider.build_trajectory('move',observation(),0)
+        assert len([c for c,_ in provider._worker.calls if c=='predict'])==1
+    finally:
+        provider.close_transport()
+
+
 def test_stop_cancels_session_recovery_before_another_prediction(tmp_path):
     provider=adapter(tmp_path)
     provider.worker_factory=SessionWorker
