@@ -210,3 +210,16 @@
   .meetingConsole.clawmetryRoom .meetingRoom.meetingPanelOpen .watchInteraction{height:440px;min-height:320px}
   #clawmetryMotionPanel .cm-recent-events{max-height:240px}
 }
+
+/* Data health: arrival and freshness of the streams this page already receives. */
+#clawmetryMotionPanel .cm-data-health{border-top:1px solid #2a3942;margin-top:12px;padding-top:3px}
+#clawmetryMotionPanel .cm-data-health>summary{padding:8px 0;cursor:pointer;font-size:12px;color:#aebac1}
+#clawmetryMotionPanel .cm-data-health>summary[data-state=problem]{color:#f0b46a}
+#clawmetryMotionPanel .cm-data-health-list{list-style:none;margin:2px 0 8px;padding:0}
+#clawmetryMotionPanel .cm-data-health-list li{display:grid;grid-template-columns:118px 1fr;gap:2px 10px;padding:6px 0 6px 9px;border-left:2px solid #3b4a54;border-bottom:1px solid #2a3942;font-size:12px;line-height:1.45}
+#clawmetryMotionPanel .cm-data-health-list li[data-state=ok]{border-left-color:#00a884}
+#clawmetryMotionPanel .cm-data-health-list li[data-state=problem]{border-left-color:#f0b46a}
+#clawmetryMotionPanel .cm-data-health-list strong{font-weight:600;color:#e9edef}
+#clawmetryMotionPanel .cm-data-health-list span{color:#aebac1;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#clawmetryMotionPanel .cm-data-health-list li[data-state=problem] span{color:#f0b46a}
+@media(max-width:600px){#clawmetryMotionPanel .cm-data-health-list li{grid-template-columns:1fr}}

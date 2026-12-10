@@ -302,6 +302,7 @@
 
   const store = createStore();
   const admission = createAdmissionState();
+  const health = window.ClawmetryHealth ? window.ClawmetryHealth.createMonitor() : null;
   let root, summaryState, nodes, following = true, selected = 0, disconnected = false;
   const add = (parent, tag, content, className) => {
     const node = document.createElement(tag); if (content) node.textContent = content;
@@ -570,6 +571,13 @@
     tabNodes.list.setAttribute('aria-label','Robot move log');
     add(technical,'p','Requests, gateway receipts and measured reports are separate evidence. A packet decision does not confirm task success or physical stopping.','cm-evidence-limits');
     build(technical);
+    if (health) {
+      // Feed arrival and freshness only. Guard and task outcome stay in their own sections.
+      const data=add(scroll,'details','','cm-data-health');data.id='cm-data-health';
+      tabNodes.healthSummary=add(data,'summary','Data health');
+      tabNodes.health=add(data,'ul','','cm-data-health-list');tabNodes.health.setAttribute('aria-label','Data streams received by this page');
+      add(data,'p','Shows whether each stream this page receives is arriving and how recent it is. It does not judge the robot\u2019s actions.','cm-evidence-limits');
+    }
     tabNodes.assessment=add(scroll,'section','','cm-operator-assessment');tabNodes.assessment.id='cm-operator-assessment';tabNodes.assessment.hidden=true;
     add(tabNodes.assessment,'p','Your assessment is separate from the recorded evidence.','cm-assessment-caption');
     conversation.insertAdjacentElement('afterend', tab);
@@ -697,7 +705,22 @@
     tabNodes.activityNote.hidden=!!local||!entries.length;
     tabNodes.empty.textContent=local?'Edit the task, then send it again.':disconnected?'Waiting to reconnect. Reload the page if this continues.':hasRun?'Waiting for the next robot update…':'Send a task to follow model calls, Guard decisions and robot feedback here.';
     tabNodes.empty.hidden=(entries.length>0||!!modelUpdate)&&!local;
+    renderHealth();
     if(tab && !tab.hidden)placeAssessment(true);
+  }
+  function renderHealth() {
+    if (!health || !tabNodes || !tabNodes.health) return;
+    const badge=document.getElementById('streamHealth'),detail=document.getElementById('streamHealthDetail');
+    const report=health.report(store.latest,Date.now()/1000,{video:badge?{state:badge.dataset.state,detail:detail?detail.textContent:''}:null});
+    tabNodes.healthSummary.textContent='Data health \u00b7 '+report.summary;
+    tabNodes.healthSummary.dataset.state=report.problems?'problem':'ok';
+    const signature=JSON.stringify(report.streams);
+    if(signature===tabNodes.healthSignature)return;
+    tabNodes.healthSignature=signature;
+    tabNodes.health.replaceChildren(...report.streams.map(stream=>{
+      const item=document.createElement('li');item.dataset.state=stream.state;item.dataset.stream=stream.key;
+      add(item,'strong',stream.label);add(item,'span',stream.detail);return item;
+    }));
   }
   function renderMotion() {
     renderDetailLink();
@@ -722,9 +745,9 @@
   }
 
   const observer = {
-    observe(view) { if (!view || view.schema !== 'yam.telemetry.v1') return; const before = store.latest && identity(store.latest); store.update(view); const moved = store.updateMotion(view); if (before !== identity(view)) { following = true; if(before)admission.clear(); } disconnected = false; buildTab(); render(); if (moved) renderMotion(); else renderDetailLink(); },
-    reset() { admission.clear(); store.clear(); following = true; disconnected = false; render(); renderMotion(); },
-    connection(view) { if (!store.latest || store.latest.robot_id === view.robot_id) { disconnected = true; render(); } },
+    observe(view) { if (!view || view.schema !== 'yam.telemetry.v1') return; const before = store.latest && identity(store.latest); store.update(view); const moved = store.updateMotion(view); if (health) health.observe(view, view.received_at_s); if (before !== identity(view)) { following = true; if(before)admission.clear(); } disconnected = false; buildTab(); render(); if (moved) renderMotion(); else renderDetailLink(); },
+    reset() { admission.clear(); store.clear(); if (health) health.clear(); following = true; disconnected = false; render(); renderMotion(); },
+    connection(view) { if (!store.latest || store.latest.robot_id === view.robot_id) { disconnected = true; if (health) health.connectionLost(); render(); } },
   };
   window.yamTelemetry = observer;
   for(const [name,action] of [['yam:run-submitting','start'],['yam:run-accepted','accept'],['yam:run-rejected','reject'],['yam:run-cleared','clear']]) {

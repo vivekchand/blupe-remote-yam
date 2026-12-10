@@ -244,7 +244,7 @@ class Element {
   closest(selector) { let node = this; while (node) { if (node.matches && node.matches(selector)) return node; node = node.parent; } return null; }
 }
 function descendants(node) { const out = []; for (const child of node.children) { out.push(child, ...descendants(child)); } return out; }
-function browserHarness() {
+function browserHarness(extensions = {}) {
   const dom = {hidden: false, readyState: 'complete', listeners: {}, events: [],
     dispatchEvent(event){this.events.push(event);this.listeners[event.type]?.(event);return true;},
     createElement(tag) { return new Element(tag, this); },
@@ -270,7 +270,7 @@ function browserHarness() {
   dom.interaction.append(dom.visitors, dom.conversation);
   dom.watch.append(dom.modes, dom.interaction);
   dom.history = new Element('section', dom); dom.history.id = 'past-runs'; dom.body.append(dom.watch, dom.history);
-  const window = {listeners: {}, ClawmetryActivity: require('../static/clawmetry-activity.js'), addEventListener(name, fn){this.listeners[name]=fn;}};
+  const window = {listeners: {}, ClawmetryActivity: require('../static/clawmetry-activity.js'), ...extensions, addEventListener(name, fn){this.listeners[name]=fn;}};
   let network = 0, intervals = 0;
   const deferred = [];
   const context = vm.createContext({window, document: dom, console, Object, Number, JSON, Map, Date, Blob, URL, CustomEvent:class {constructor(type,options={}){this.type=type;this.detail=options.detail;}},
@@ -1092,4 +1092,20 @@ test('matching prequeue preparation says model setup without claiming robot Home
   assert.equal(project(raw,103,{attempt_id:'other',episode_id:null}).run.preparation_before_queue,undefined);
   delete raw.public_run.preparation_before_queue;
   assert.equal(widget.runSummary(project(raw)).title,'Preparing the robot');
+});
+
+test('data health lists the received streams, makes no request and names a lost connection', () => {
+  const {dom,window,network} = browserHarness({ClawmetryHealth: require('../static/clawmetry-health.js')});
+  dom.getElementById('clawmetryMotionTab').click();
+  const badge = dom.createElement('span'); badge.id = 'streamHealth'; badge.dataset.state = 'stalled'; dom.body.append(badge);
+  const now = Date.now() / 1000, raw = state(); raw.last_observation.observed_at = now - 1;
+  window.yamTelemetry.observe(project(raw, now));
+  const section = dom.getElementById('cm-data-health'), items = section.querySelectorAll('li');
+  const states = Object.fromEntries(items.map(item => [item.dataset.stream, item.dataset.state]));
+  assert.equal(states.status, 'ok'); assert.equal(states.feedback, 'ok'); assert.equal(states.video, 'problem');
+  assert.match(section.textContent, /Data health · 1 data problem/); assert.match(section.textContent, /Camera video/);
+  window.yamTelemetry.connection({robot_id: project(raw, now).robot_id});
+  assert.match(section.textContent, /Data health · 2 data problems/); assert.match(section.textContent, /No update for/);
+  assert.equal(network(), 0);
+  assert.equal(browserHarness().dom.getElementById('cm-data-health'), null);
 });
