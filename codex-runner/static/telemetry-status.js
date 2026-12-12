@@ -89,7 +89,7 @@
   // Motion rows are numbers, bounded tokens and timestamps. The server already
   // applies this allowlist; re-applying it here means a future server field
   // cannot reach the page without someone editing this line too.
-  const MOTION_KINDS = ['packet_ready', 'packet_submit', 'packet_dispatched', 'packet_accepted',
+  const MOTION_KINDS = ['packet_ready', 'packet_submit', 'packet_withheld', 'packet_dispatched', 'packet_accepted',
     'packet_progress', 'packet_completed', 'packet_error', 'execution_timing', 'step_timing',
     'observation', 'tool_result', 'tool_error', 'policy_timing', 'model_timing', 'ik_replay',
     'observation_refreshed', 'observation_retry', 'observation_failure', 'observation_recovered',
@@ -119,6 +119,10 @@
     if (!Number.isSafeInteger(source.id) || source.id < 0) return null;
     if (!finite(source.t) || source.t <= 0) return null;
     const row = {id: source.id, t: source.t, kind: source.kind};
+    if(source.kind==='packet_withheld'){
+      if(!id(source.trajectory_id)||source.dispatched!==false||source.executed_waypoints!==0)return null;
+      return {...row,trajectory_id:source.trajectory_id,dispatched:false,executed_waypoints:0};
+    }
     if(source.kind==='plan_recovery'){
       if(!['replanning','exhausted'].includes(source.state)||source.reason_code!=='pre_dispatch_pose_changed'||
         !Number.isSafeInteger(source.retry_count)||source.retry_count<0||source.retry_count>2||source.retry_limit!==2||

@@ -1,0 +1,10 @@
+# Owner-selected continuation of an unsent packet
+
+Add an optional trusted-local UnsubmittedTrajectory exception and bounded explicit-owner selection callback to the existing native controller. Match the exact unsent packet digest before retiring its local dispatch state. Validate the selected option, expiry, attempt, session, lease, robot, provider, API and cursor; refresh hardware feedback; then prepare a new proposal through the existing RoboCurve geometry or speed limiter. Give it a new trajectory ID and run normal admission, native submission, ACK, progress and measured completion again. Preserve Stop, queue, lease, motion limits and all existing refusal paths. Remote HTTP errors cannot create this local attestation. No model call, camera acquisition or robot transport is added. Unsupported providers retain normal refusal behavior.
+
+Apply only the four independently reviewed source/test changes onto current main796296d. Run selected native controller/provider regressions and normal repository CI. Review the exact published delta independently. Merge only with green gates. Physical qualification, installed identity, composed browser and useful task outcome are separate product acceptance gates; this source PR does not establish them.
+
+
+## Submission truth correction found during integration
+
+The existing packet_submit event is emitted before the wrapped transport, so it is an attempt rather than proof of submission. Its old public labels say Sent. Before promotion, relabel this stage as preparing a checked submission; retain packet_dispatched as the distinct ACK-backed stage. Add only a narrow typed public packet_withheld projection with valid trajectory identity and exact dispatched=false/executed_waypoints=0 proof. Strip private offer, policy reason, packet hash, lease and wire fields. Show the withheld state in both existing public timelines without a new poller or control. Use red/green projection and actual formatter/DOM tests, followed by independent review and fresh current-head CI. This extension changes evidence semantics, not controller authority.
