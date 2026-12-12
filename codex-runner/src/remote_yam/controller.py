@@ -19,6 +19,8 @@ from .providers import PolicyComplete, ProviderAdapter
 from .interactions import InteractionLog
 from .latency_spans import journal_span
 from .cadence import trajectory_cadence
+from .trajectory_alternative import (UnsubmittedTrajectory, packet_digest as alternative_packet_digest,
+    validate_selection, MAX_OWNER_ALTERNATIVES)
 from .session import command_budget, MAX_COMMANDS, MAX_WAYPOINTS_PER_PACKET, SCHEMA_VERSION, TERMINAL_STATES, SessionAPI, SessionAPIError, SessionEventStream
 
 
@@ -39,8 +41,12 @@ class RunnerController(HomeSceneStartup):
         joint_counts=(6,6),
         share_conversation: bool = True,
         trajectory_decision=None,
+        trajectory_alternative=None,
     ) -> None:
         self.trajectory_decision = trajectory_decision
+        self.trajectory_alternative = trajectory_alternative
+        self._owner_alternative_attempt = None
+        self._owner_alternative_consumed = set()
         self._home_plan = None
         self._home_registered = False
         self._home_sample_recorded = False
@@ -1316,6 +1322,9 @@ class RunnerController(HomeSceneStartup):
         *,
         _pose_replans: int = 0,
         _recovery_source=None,
+        _alternative_sequence: int = 0,
+        _alternative_lineage=None,
+        _alternative_expires_at=None,
     ) -> None:
         with self._lock:
             source_attempt_id = self._attempt_id
@@ -1420,9 +1429,14 @@ class RunnerController(HomeSceneStartup):
         if not still_running():
             return
         if first_step_id == 0 and self._home_registered and observation.get("source") == "hardware":
-            self._record_first_plan(provider, time.monotonic()-model_started)
+            if not _alternative_sequence:
+                self._record_first_plan(provider, time.monotonic()-model_started)
+            elif self._home_accepted_job is not None:
+                self._home_accepted_job.discard()
+                self._home_accepted_job=None
+                self._home_accepted_scene=None
             fresh = self._fresh_home(session_id, episode_id, lease_id)
-            if self._home_accepted_job is not None and (
+            if not _alternative_sequence and self._home_accepted_job is not None and (
                     time.time()-self._home_validation_at > 2. or provider.steering.pending()):
                 # Slow telemetry/lease reads or newly arrived steering can age a
                 # validated scene before dispatch. Replan once from fresh state.
@@ -1522,6 +1536,8 @@ class RunnerController(HomeSceneStartup):
                 path_segments = []
         cadence_hz = trajectory_cadence(getattr(provider, "trajectory_cadence_hz", 10))
         trajectory_id = f"traj_{episode_id}_{first_step_id}"
+        if _alternative_sequence:
+            trajectory_id += f"_alternative_{_alternative_sequence}"
         state = {
             "trajectory_id": trajectory_id,
             "path_segments": path_segments,
@@ -1537,7 +1553,7 @@ class RunnerController(HomeSceneStartup):
             "dispatched_at": None,
             "dispatch_started_monotonic": time.monotonic(),
             "planning_started_monotonic": model_started,
-            "model_s": getattr(provider, "last_step_model_s", None),
+            "model_s": None if _alternative_sequence else getattr(provider, "last_step_model_s", None),
             "start_feedback": {k: observation.get(k) for k in (
                 'settled', 'left_joints_deg', 'right_joints_deg', 'left_gripper', 'right_gripper')},
             "step_number": step_number,
@@ -1654,6 +1670,8 @@ class RunnerController(HomeSceneStartup):
                             raise RuntimeError('Installed packet baseline receipt has no fresh hardware feedback; packet refused') from None
                     return pose_changed, max_joint_delta, max_gripper_delta
                 def recover_pose(fresh, max_joint_delta, max_gripper_delta, *, phase):
+                    if _alternative_sequence:
+                        raise RuntimeError('Measured pose changed after owner selection; selected proposal withheld')
                     # Both checks are strictly before submission. A previous
                     # allow applies only to the discarded packet: fresh planning
                     # must pass Guard again, under the same bounded retry budget.
@@ -1709,7 +1727,9 @@ class RunnerController(HomeSceneStartup):
                     return self._dispatch_trajectory(replan, provider, prompt,
                         recovery_observation, session_id, episode_id, lease_id, first_step_id,
                         _pose_replans=_pose_replans+1,
-                        _recovery_source=(source_attempt_id,source_robot_id,source_session_api,source_api_origin))
+                        _recovery_source=(source_attempt_id,source_robot_id,source_session_api,source_api_origin),
+                        _alternative_sequence=_alternative_sequence, _alternative_lineage=_alternative_lineage,
+                        _alternative_expires_at=_alternative_expires_at)
                 pose_changed, max_joint_delta, max_gripper_delta = pose_difference(fresh)
                 fresh_stamp = fresh.get('observed_at')
                 if pose_changed:
@@ -1778,6 +1798,9 @@ class RunnerController(HomeSceneStartup):
             if self._trajectory is not None:
                 raise RuntimeError("A trajectory is already active")
             self._trajectory = state
+        if _alternative_lineage:
+            self._interactions.add('alternative_checked_proposal','Selected proposal reached the native dispatch boundary',
+                trajectory_id=trajectory_id,**_alternative_lineage,dispatched=False)
         self._interactions.add('packet_submit', f'Sending {len(waypoints)} waypoints to AWS',
                                trajectory_id=trajectory_id, cadence_hz=cadence_hz, waypoint_count=len(waypoints),
                                waypoints=waypoints)
@@ -1785,7 +1808,11 @@ class RunnerController(HomeSceneStartup):
         for attempt in range(self._submit_attempts):
             if not still_running():
                 return
+            if _alternative_sequence and (type(_alternative_expires_at) not in (int,float)
+                    or not math.isfinite(_alternative_expires_at) or time.time()>_alternative_expires_at):
+                raise RuntimeError('The explicit owner selection expired before native submission')
             server_started = time.monotonic()
+            withheld_latency_ms = None
             try:
                 receipt = self._session_api.submit_trajectory(
                     session_id,
@@ -1796,6 +1823,100 @@ class RunnerController(HomeSceneStartup):
                     waypoints,
                 )
                 break
+            except UnsubmittedTrajectory as withheld:
+                withheld_latency_ms = (time.monotonic()-server_started)*1000
+                callback = self.trajectory_alternative
+                select = getattr(provider,'select_unsubmitted_alternative',None)
+                if (not callable(callback) or not callable(select)
+                        or _alternative_sequence >= MAX_OWNER_ALTERNATIVES
+                        or withheld.packet_sha256 != alternative_packet_digest(session_id,episode_id,lease_id,
+                            trajectory_id,cadence_hz,waypoints,self._joint_counts)):
+                    raise RuntimeError('No supported continuation for this withheld packet') from None
+                with self._lock:
+                    if not still_running():
+                        return
+                    if (self._trajectory is not state or state['state']!='dispatching'
+                            or state['dispatched_at'] is not None):
+                        raise RuntimeError('The withheld trajectory is no longer an unsent local packet')
+                    self._trajectory = None
+                request = dict(schema='native.owner_alternative.v1',attempt_id=source_attempt_id,
+                    robot_id=source_robot_id,session_id=session_id,episode_id=episode_id,
+                    trajectory_id=trajectory_id,first_step_id=first_step_id,cadence_hz=cadence_hz,
+                    original_proposal_sha256=withheld.packet_sha256,offer_id=withheld.offer_id,
+                    reason_code=withheld.reason_code,alternative_sequence=_alternative_sequence+1,
+                    dispatched=False,executed_waypoints=0)
+                self._interactions.add('packet_withheld','The exact packet was withheld before submission',
+                    trajectory_id=trajectory_id,packet_sha256=withheld.packet_sha256,
+                    offer_id=withheld.offer_id,dispatched=False,executed_waypoints=0)
+                # No controller state lock is held while the owner chooses.
+                try:
+                    selected = callback(deepcopy(request))
+                    if not still_running():
+                        return
+                    selected = validate_selection(selected,request,now=time.time())
+                except BaseException:
+                    if not still_running():
+                        return
+                    raise RuntimeError('A current explicit owner selection was not available; packet remains withheld') from None
+                with self._lock:
+                    if not still_running():return
+                    if self._owner_alternative_attempt!=source_attempt_id:
+                        self._owner_alternative_attempt=source_attempt_id
+                        self._owner_alternative_consumed.clear()
+                    if (selected['selection_id'] in self._owner_alternative_consumed
+                            or len(self._owner_alternative_consumed)>=64):
+                        raise RuntimeError('Owner selection was already consumed or reached its run limit')
+                    self._owner_alternative_consumed.add(selected['selection_id'])
+                def live_identity():
+                    if not still_running():return False
+                    if trajectory_cadence(getattr(provider,'trajectory_cadence_hz',10))!=cadence_hz:
+                        raise RuntimeError('Native cadence changed while selecting the alternative')
+                    live=source_session_api.get_session(session_id)
+                    if not still_running():return False
+                    if (not isinstance(live,Mapping) or live.get('session_id')!=session_id
+                            or live.get('status')!='running' or live.get('episode_id')!=episode_id
+                            or live.get('lease_id')!=lease_id or type(live.get('latest_observation_step')) is not int
+                            or live['latest_observation_step']!=first_step_id
+                            or 'active_trajectory' not in live or live['active_trajectory'] is not None):
+                        raise RuntimeError('Native session changed before selected alternative')
+                    return True
+                if not live_identity():return
+                raw=source_session_api.get_robot_observation(source_robot_id)
+                if not still_running() or not live_identity():return
+                fresh=(raw.get('observation') or raw.get('payload') or raw) if isinstance(raw,Mapping) else None
+                if (not isinstance(fresh,Mapping) or fresh.get('jetson_id')!=source_robot_id
+                        or fresh.get('source')!='hardware'):
+                    raise RuntimeError('Fresh selected-robot feedback is unavailable for the alternative')
+                ready,reason=feedback_decision(fresh,fresh,now=time.time(),require_home=first_step_id==0)
+                if ready!='ready' or fresh.get('mode') in ('EXECUTING','HOMING'):
+                    raise RuntimeError('Native feedback did not permit preparing the selected alternative')
+                selected=validate_selection(selected,request,now=time.time())
+                if not still_running():return
+                refreshed={**self._public_observation(fresh),'episode_id':episode_id,'lease_id':lease_id,
+                    'step_id':first_step_id}
+                select_context=dict(request,max_commands=self._command_limit)
+                try:
+                    points=select(deepcopy(waypoints),observation=deepcopy(refreshed),
+                        context=deepcopy(select_context),selection=deepcopy(selected))
+                except BaseException:
+                    if not still_running():return
+                    raise RuntimeError('The selected alternative could not be prepared by this native provider') from None
+                if not still_running() or not live_identity():return
+                selected=validate_selection(selected,request,now=time.time())
+                self.update_monitor_observation(fresh)
+                self._interactions.add('owner_alternative_prepared','An explicitly selected new proposal will be checked',
+                    original_trajectory_id=trajectory_id,original_proposal_sha256=withheld.packet_sha256,
+                    selection_id=selected['selection_id'],option_id=selected['option_id'],
+                    alternative_kind=selected['kind'],dispatched=False,executed_waypoints=0)
+                selected=validate_selection(selected,request,now=time.time())
+                if not still_running():return
+                return self._dispatch_trajectory(lambda *_:deepcopy(points),provider,prompt,refreshed,
+                    session_id,episode_id,lease_id,first_step_id,
+                    _recovery_source=(source_attempt_id,source_robot_id,source_session_api,source_api_origin),
+                    _alternative_sequence=_alternative_sequence+1,
+                    _alternative_expires_at=selected['expires_at'],
+                    _alternative_lineage=dict(original_trajectory_id=trajectory_id,
+                        original_proposal_sha256=withheld.packet_sha256,selection_id=selected['selection_id']))
             except SessionAPIError:
                 raise  # HTTP transport already exhausted its safe retry budget.
             except Exception:
@@ -1803,8 +1924,8 @@ class RunnerController(HomeSceneStartup):
                     raise
             finally:
                 self._note_latency(
-                    "server_trajectory_dispatch_rtt",
-                    (time.monotonic() - server_started) * 1000.0,
+                    "local_pre_submit_withheld" if withheld_latency_ms is not None else "server_trajectory_dispatch_rtt",
+                    withheld_latency_ms if withheld_latency_ms is not None else (time.monotonic() - server_started) * 1000.0,
                 )
         expected_ack = {
             "schema_version", "accepted", "duplicate", "session_id", "episode_id", "lease_id",

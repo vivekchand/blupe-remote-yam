@@ -338,6 +338,67 @@ class RoboCurveResponsesAdapter(ResponsesAdapter):
         self._pending = None
         return True
 
+    def select_unsubmitted_alternative(self, waypoints, *, observation, context, selection):
+        """Prepare one explicit owner adjustment, without inference or transport.
+
+        The native controller proves the original packet never reached submit,
+        refreshes the same live lease/cursor and rechecks every new proposal.
+        The original model tool stays visible with explicit owner adjustment
+        metadata; completion never pretends its original target was executed.
+        """
+        from .session import _trajectory_waypoints
+        from .trajectory_alternative import validate_selection
+        pending=self._pending
+        original_request={key:value for key,value in context.items() if key!='max_commands'} if isinstance(context,dict) else {}
+        try:
+            selection=validate_selection(selection,original_request,now=time.time())
+            if (self.cancelled() or not isinstance(pending,dict)
+                    or tuple(observation.get(k) for k in ('episode_id','lease_id'))!=self._episode
+                    or context.get('episode_id')!=self._episode[0]
+                    or context.get('first_step_id')!=pending['first_step_id']
+                    or observation.get('step_id')!=pending['first_step_id']
+                    or observation.get('source')!='hardware' or observation.get('settled') is not True
+                    or context.get('dispatched') is not False or context.get('executed_waypoints')!=0
+                    or _unsubmitted_packet_digest(waypoints,pending['call_id'])!=pending['packet_sha256']
+                    or pending.get('workspace_recovery') is not None
+                    or tuple(len(observation.get(side+'_joints_deg',())) for side in ('left','right'))!=(6,6)):
+                raise ValueError('Selected alternative source changed')
+            if selection['kind']=='speed':
+                from .dream_policy import motion_limited_waypoints
+                points=motion_limited_waypoints(_trajectory_waypoints(waypoints,(6,6)),observation,
+                    selection['parameters']['max_rate_deg_s']/10,
+                    max_commands=context['max_commands'],cadence_hz=context['cadence_hz'])
+                targets=copy.deepcopy(pending['targets'])
+            else:
+                targets=selection['parameters']['targets']
+                if (not isinstance(targets,dict) or not targets or set(targets)-set(NAMES)
+                        or any(value is not None and (type(value) not in (int,float) or not math.isfinite(value))
+                               for value in targets.values())
+                        or not any(value is not None for value in targets.values())
+                        or not isinstance(selection['parameters']['target_id'],str)):
+                    raise ValueError('Selected numerical target is invalid')
+                points=self._geometry.build(copy.deepcopy(targets),observation,pending['first_step_id'])
+            points=_trajectory_waypoints(points,(6,6))
+            if (not points or points[0]['step_id']!=pending['first_step_id']
+                    or points[-1]['step_id']>=context['max_commands'] or self.cancelled()):
+                raise ValueError('Selected alternative exceeds the native command budget')
+        except (KeyError,TypeError,ValueError,AttributeError,IndexError,OverflowError):
+            raise RuntimeError('The selected alternative could not be prepared for this exact pending tool') from None
+        adjustment=dict(kind=selection['kind'],selection_id=selection['selection_id'],
+            option_id=selection['option_id'],original_proposal_sha256=selection['original_proposal_sha256'],
+            original_targets=copy.deepcopy(pending['targets']),selected_targets=copy.deepcopy(targets),
+            **({'max_rate_deg_s':selection['parameters']['max_rate_deg_s']} if selection['kind']=='speed' else
+               {'target_id':selection['parameters']['target_id']}))
+        self._pending={**pending,'targets':copy.deepcopy(targets),'waypoint_count':len(points),
+            'last_step_id':points[-1]['step_id'],'first_target':copy.deepcopy(points[0]),
+            'final_target':copy.deepcopy(points[-1]),'packet_sha256':_unsubmitted_packet_digest(points,pending['call_id']),
+            'owner_alternative':adjustment}
+        self._record('joint_packet',call=self._calls,cadence_hz=context['cadence_hz'],
+            owner_alternative=copy.deepcopy(adjustment),waypoints=points)
+        self._interaction('owner_alternative_prepared','Owner-selected alternative prepared without another model call',
+            waypoint_count=len(points),selection_id=selection['selection_id'],alternative_kind=selection['kind'])
+        return points
+
     def trajectory_failed(self, code, message, waypoint_count, *, feedback=None):
         """Return verified completion failures or a measured workspace hold."""
         pending = self._pending
@@ -386,6 +447,10 @@ class RoboCurveResponsesAdapter(ResponsesAdapter):
         if observation.get('step_id') != self._pending['last_step_id'] + 1:
             raise RuntimeError('Completed model tool has the wrong observation cursor')
         result = {'ok': True, 'steps': waypoint_count, 'status': 'completed', 'cadence_hz': 10}
+        if self._pending.get('owner_alternative'):
+            result.update(owner_alternative=copy.deepcopy(self._pending['owner_alternative']),
+                instruction='The run owner explicitly selected this changed proposal after the original was withheld. '
+                    'Use its measured result and selected target, not the original proposal, when planning the next action.')
         if self._pending.get('workspace_recovery'):
             result.update(feedback=copy.deepcopy(self._pending['workspace_recovery']),
                 instruction='The controller executed an adjusted target inside its workspace boundary. '
@@ -455,6 +520,11 @@ class RoboCurveResponsesAdapter(ResponsesAdapter):
                 or first_step_id != pending['first_step_id']):
             raise RuntimeError('Home rebuild does not match the pending model tool')
         points = self._geometry.build(pending['targets'], observation, first_step_id)
+        adjusted=pending.get('owner_alternative') or {}
+        if adjusted.get('kind')=='speed':
+            from .dream_policy import motion_limited_waypoints
+            points=motion_limited_waypoints(points,observation,adjusted['max_rate_deg_s']/10,
+                max_commands=MAX_COMMANDS,cadence_hz=10)
         # Preserve call identity and orientation reference. IK/pacing may change
         # the point count, so completion must use the regenerated packet cursor.
         self._pending = {**pending, 'waypoint_count':len(points),
