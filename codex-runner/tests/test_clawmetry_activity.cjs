@@ -37,8 +37,8 @@ test('fixed stage aliases never render unknown tokens, free prose, or prototype 
 test('planned targets, gateway receipts, completion reports and measured feedback remain separate facts',()=>{
   const entries=activity.motionEntries([row(1,'packet_ready',{waypoint_count:4}),row(2,'packet_submit',{waypoint_count:4}),
     row(3,'packet_accepted'),row(4,'packet_completed',{waypoint_count:4}),row(5,'observation',{left_joints_deg:[1,2,3,4,5,6]})]);
-  assert.deepEqual(entries.map(value=>value.title),['Targets prepared','Targets sent','Gateway accepted the packet','Packet completion reported','Robot feedback received']);
-  assert.equal(entries[0].detail,'Prepared 4 waypoints.');assert.equal(entries[1].detail,'Sent 4 waypoints to the gateway.');
+  assert.deepEqual(entries.map(value=>value.title),['Targets prepared','Preparing submission','Gateway accepted the packet','Packet completion reported','Robot feedback received']);
+  assert.equal(entries[0].detail,'Prepared 4 waypoints.');assert.equal(entries[1].detail,'Preparing 4 waypoints for checked submission.');
   assert.equal(entries[3].detail,'The source reported 4 waypoints complete.');assert.match(entries[4].detail,/Encoder readings.*targets.*separately/);
   assert(entries.every(value=>value.detail.length<=90));
   assert.doesNotMatch(JSON.stringify(entries),/arms settled|object lifted|task succeeded|safe to move/);

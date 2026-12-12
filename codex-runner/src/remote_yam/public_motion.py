@@ -16,7 +16,7 @@ import re
 # absent: those stay behind the sharing consent. So are http_exchange and
 # http_connect, which carry provider wire payloads.
 MOTION_KINDS = frozenset({
-    'packet_ready', 'packet_submit', 'packet_dispatched', 'packet_accepted',
+    'packet_ready', 'packet_submit', 'packet_withheld', 'packet_dispatched', 'packet_accepted',
     'packet_progress', 'packet_completed', 'packet_error',
     'execution_timing', 'step_timing', 'observation',
     'tool_result', 'tool_error',
@@ -99,6 +99,16 @@ def project_motion_event(event):
     details = event.get('details')
     details = details if isinstance(details, dict) else {}
     row = {'id': identity, 't': timestamp, 'kind': kind}
+
+    if kind == 'packet_withheld':
+        trajectory = details.get('trajectory_id')
+        if (not isinstance(trajectory, str) or not TRAJECTORY.fullmatch(trajectory)
+                or re.match(r'(?i)^(?:sk-|cap_|lease_)', trajectory)
+                or details.get('dispatched') is not False
+                or type(details.get('executed_waypoints')) is not int
+                or details['executed_waypoints'] != 0):
+            return None
+        return dict(row, trajectory_id=trajectory, dispatched=False, executed_waypoints=0)
 
     if kind == 'plan_recovery':
         count, step = details.get('retry_count'), details.get('step_id')

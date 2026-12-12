@@ -147,3 +147,37 @@ def test_plan_recovery_is_fixed_typed_progress_without_private_text_or_motion_cl
 ])
 def test_malformed_or_not_zero_dispatch_recovery_is_dropped(field,value):
     assert project_motion_event(event(1, 'plan_recovery', **recovery(**{field:value}))) is None
+
+
+def test_withheld_packet_publishes_only_positive_zero_dispatch_attestation():
+    row=project_motion_event(event(1,'packet_withheld',trajectory_id='traj_original',
+        dispatched=False,executed_waypoints=0,offer_id='PRIVATE_OFFER',reason_code='PRIVATE_POLICY',
+        packet_sha256='PRIVATE_HASH',lease_id='PRIVATE_LEASE',waypoints=['PRIVATE_WAYPOINT']))
+    assert row==dict(id=1,t=1001.,kind='packet_withheld',trajectory_id='traj_original',
+        dispatched=False,executed_waypoints=0)
+    assert 'PRIVATE' not in json.dumps(row)
+
+
+@pytest.mark.parametrize('field,value',[
+    ('trajectory_id',None),('trajectory_id','private prose'),('trajectory_id','x'*161),
+    ('trajectory_id','lease_secret'),('dispatched',True),('dispatched',0),
+    ('executed_waypoints',False),('executed_waypoints',1),('executed_waypoints',None),
+])
+def test_withheld_packet_requires_complete_typed_zero_dispatch_proof(field,value):
+    proof=dict(trajectory_id='traj_original',dispatched=False,executed_waypoints=0)
+    proof[field]=value
+    assert project_motion_event(event(1,'packet_withheld',**proof)) is None
+
+
+def test_actual_native_withheld_original_is_public_without_borrowing_alternative_ack():
+    from test_owner_alternatives import native_case
+    api,controller,provider,old,dispatch,offered,prepared=native_case()
+    dispatch()
+    rows=project_motion(controller._interactions.snapshot()['events'])
+    withheld=next(row for row in rows if row['kind']=='packet_withheld')
+    assert withheld['trajectory_id']==offered[0]['trajectory_id']
+    assert withheld['dispatched'] is False and withheld['executed_waypoints']==0
+    dispatched=[row for row in rows if row['kind']=='packet_dispatched']
+    assert len(api.submitted)==1 and len(dispatched)==1
+    assert dispatched[0]['trajectory_id']!=withheld['trajectory_id']
+    assert dispatched[0]['trajectory_id'].endswith('_alternative_1')

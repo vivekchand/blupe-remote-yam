@@ -1801,7 +1801,7 @@ class RunnerController(HomeSceneStartup):
         if _alternative_lineage:
             self._interactions.add('alternative_checked_proposal','Selected proposal reached the native dispatch boundary',
                 trajectory_id=trajectory_id,**_alternative_lineage,dispatched=False)
-        self._interactions.add('packet_submit', f'Sending {len(waypoints)} waypoints to AWS',
+        self._interactions.add('packet_submit', f'Preparing {len(waypoints)} waypoints for checked submission',
                                trajectory_id=trajectory_id, cadence_hz=cadence_hz, waypoint_count=len(waypoints),
                                waypoints=waypoints)
         receipt: dict[str, Any] | None = None

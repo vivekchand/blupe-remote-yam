@@ -524,7 +524,7 @@ test('choosing the move log shows the station timeline and releases the other pa
   assert.equal(dom.visitors.hidden, true);
   assert.equal(button.ariaPressed ?? button['aria-pressed'], 'true');
   const text = panel.textContent;
-  assert.ok(text.includes('Sent 3 waypoints to the gateway'));
+  assert.ok(text.includes('Preparing 3 waypoints for checked submission'));
   assert.ok(text.includes('Gateway reported packet accepted for execution'));
   assert.ok(text.includes('Measured arm feedback received'));
   assert.ok(text.includes('L 1.0° 2.0° 3.0° 4.0° 5.0° 6.0°'));
@@ -533,6 +533,20 @@ test('choosing the move log shows the station timeline and releases the other pa
   assert.equal((text.match(/Executing waypoint/g) || []).length, 1);
   assert.ok(text.includes('Executing waypoint 2 of 3'));
   assert.equal(network(), 0);
+});
+
+test('rendered withheld packet is visible and its attempt is never labeled sent',()=>{
+  const {dom,window,network}=browserHarness();
+  window.yamTelemetry.observe(project(motionState([
+    {id:1,t:101,kind:'packet_submit',trajectory_id:'trajectory_1',waypoint_count:3},
+    {id:2,t:102,kind:'packet_withheld',trajectory_id:'trajectory_1',dispatched:false,executed_waypoints:0,
+      offer_id:'PRIVATE_OFFER',reason_code:'PRIVATE_RULE'}])));
+  dom.getElementById('clawmetryMotionTab').listeners.click();
+  const text=dom.getElementById('clawmetryMotionPanel').textContent;
+  assert.match(text,/Preparing 3 waypoints for checked submission/);
+  assert.match(text,/Packet withheld before submission; 0 waypoints dispatched/);
+  assert.doesNotMatch(text,/Sent 3|Gateway accepted|PRIVATE|physical stop confirmed/);
+  assert.equal(network(),0);
 });
 
 test('a later waypoint advances the same row and a new run clears the log', () => {
@@ -546,10 +560,10 @@ test('a later waypoint advances the same row and a new run clears the log', () =
   assert.equal((panel.textContent.match(/Executing waypoint/g) || []).length, 1);
   assert.ok(panel.textContent.includes('Executing waypoint 3 of 3'));
   // Earlier rows of the same run survive a server window that no longer lists them.
-  assert.ok(panel.textContent.includes('Sent 3 waypoints to the gateway'));
+  assert.ok(panel.textContent.includes('Preparing 3 waypoints for checked submission'));
   const next = motionState(MOVES); next.telemetry.motion.run_id = 'run_other';
   window.yamTelemetry.observe(project(next));
-  assert.equal((dom.getElementById('cm-technical-events').textContent.match(/Sent 3 waypoints/g) || []).length, 1);
+  assert.equal((dom.getElementById('cm-technical-events').textContent.match(/Preparing 3 waypoints/g) || []).length, 1);
 });
 
 test('switching to another mode hides the move log and the strip stays upstream-owned', () => {

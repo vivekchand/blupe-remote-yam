@@ -33,7 +33,10 @@
     const waypoints=count(row.waypoint_count)?row.waypoint_count+' waypoints':'a packet';
     switch(row.kind) {
       case 'packet_ready':return ['command','Targets prepared','Prepared '+waypoints+'.'];
-      case 'packet_submit':return ['command','Targets sent','Sent '+waypoints+' to the gateway.'];
+      case 'packet_submit':return ['command','Preparing submission','Preparing '+waypoints+' for checked submission.'];
+      case 'packet_withheld':
+        if(!identifier(row.trajectory_id)||row.dispatched!==false||row.executed_waypoints!==0)return null;
+        return ['issue','Packet withheld','Native checks withheld this packet before submission; 0 waypoints dispatched.'];
       case 'packet_dispatched':return ['execution','Gateway reported dispatch','Dispatch receipt received from the gateway.'];
       case 'packet_accepted':return ['execution','Gateway accepted the packet','Gateway acceptance receipt received.'];
       case 'packet_progress':return ['execution','Execution progress reported',count(row.progress_count)&&count(row.waypoint_count)

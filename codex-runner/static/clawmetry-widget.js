@@ -95,7 +95,10 @@
   const counted = (value, fallback) => Number.isSafeInteger(value) ? value : fallback;
   const MOTION_TEXT = {
     packet_ready: row => 'Prepared ' + counted(row.waypoint_count, 'the') + ' waypoints at ' + counted(row.cadence_hz, 10) + ' Hz',
-    packet_submit: row => 'Sent ' + counted(row.waypoint_count, 'the') + ' waypoints to the gateway',
+    packet_submit: row => 'Preparing ' + counted(row.waypoint_count, 'the') + ' waypoints for checked submission',
+    packet_withheld: row => typeof row.trajectory_id==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(row.trajectory_id)
+      &&!/^(?:sk-|cap_|lease_)/i.test(row.trajectory_id)&&row.dispatched===false&&row.executed_waypoints===0
+      ? 'Packet withheld before submission; 0 waypoints dispatched' : null,
     packet_dispatched: row => 'Gateway accepted the packet for dispatch',
     packet_accepted: row => 'Gateway reported packet accepted for execution',
     packet_progress: row => 'Executing waypoint ' + counted(row.progress_count, '?') + ' of ' + counted(row.waypoint_count, '?'),
@@ -148,6 +151,7 @@
   }
   const meaningfulMotion = row => {
     if (!row || typeof row.kind !== 'string') return false;
+    if (row.kind === 'packet_withheld') return motionText(row)!==null;
     if (row.kind === 'feedback_check') return [row.status, row.state, row.code, row.reason_code]
       .some(value => typeof value === 'string' && /wait|reject|fail|stale|missing|unsafe|unavailable/.test(value));
     if (row.kind === 'worker_recovery') return !['ready','completed','recovered'].includes(row.state);
