@@ -25,6 +25,28 @@ class HeldProvider(ScriptedAdapter):
 
 
 class HostedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_camera_preview_script_is_public_without_starting_a_visitor_or_robot(self):
+        initial_apis = len(self.apis)
+        code, document, _ = await self.call('/')
+        self.assertEqual(code, 200)
+        self.assertIn(b'src="/static/camera-preview.js"', document)
+        code, script, headers = await self.call('/static/camera-preview.js')
+        self.assertEqual(code, 200)
+        self.assertEqual(script, (ROOT / 'static/camera-preview.js').read_bytes())
+        self.assertEqual(headers[b'content-type'], b'text/javascript; charset=utf-8')
+        self.assertNotIn(b'set-cookie', headers)
+        for path, method in (('/static/camera-preview.js', 'POST'),
+                ('/static/camera-preview.js/extra', 'GET'), ('/static/unknown.js', 'GET'),
+                ('/api/stop', 'POST'), ('/api/status', 'GET')):
+            with self.subTest(path=path, method=method):
+                self.assertEqual((await self.call(path, method=method))[0], 401)
+        self.assertEqual((await self.call('/static/camera-preview.js', extra={'host':'other.invalid'}))[0], 421)
+        self.assertFalse(self.app.visitors)
+        self.assertFalse(self.providers)
+        self.assertEqual(len(self.apis), initial_apis)
+        for api in self.apis:
+            self.assertFalse(api.create_requests or api.action_log or api.trajectory_log)
+
     async def test_hosted_works_gallery_has_public_snapshots_without_robot_sessions(self):
         from html.parser import HTMLParser
         class Links(HTMLParser):
