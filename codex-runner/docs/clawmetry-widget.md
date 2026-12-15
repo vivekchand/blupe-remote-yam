@@ -84,7 +84,7 @@ empty move log reads as a robot that never moved.
 
 ## Application contract
 
-Inject `telemetry-status.js`, `clawmetry-activity.js`, `clawmetry-room.js`, `clawmetry-widget.css` and `clawmetry-widget.js` through the existing `application-head` slot. Scripts load before the deferred `hosted.js`. Room branding finishes at DOMContentLoaded after the later native meeting script creates its shell.
+Inject `telemetry-status.js`, `clawmetry-activity.js`, `clawmetry-health.js`, `clawmetry-room.js`, `clawmetry-widget.css` and `clawmetry-widget.js` through the existing `application-head` slot. Scripts load before the deferred `hosted.js`. Room branding finishes at DOMContentLoaded after the later native meeting script creates its shell.
 
 `hosted.js` calls optional `window.yamTelemetry.observe(view)` after the existing run/robot guards. The neutral projection is `window.YamTelemetryStatus.project(state, {robot_id, displayed_identity, received_at_s})`, schema `yam.telemetry.v1`. The displayed identity contains only the existing guarded run's attempt/run/episode IDs; a stale public run cannot fill a new attempt's gap. New submissions call the optional payload-free `reset` observer to clear old browser evidence. Poll failures call `window.yamTelemetry.connection(view)`. Observer exceptions and rejected promises do not affect controls.
 
